@@ -1,0 +1,116 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Places · Photo library</title><link rel="stylesheet" href="leaflet.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#182331;font:14px "Segoe UI",sans-serif}
+button,select,input{font:inherit;color:inherit;border:none;border-radius:11px;padding:10px 14px;background:#edf0f4;cursor:pointer}button:hover{filter:brightness(.94)}button:disabled{opacity:.55}button{font-weight:600}
+header,.row,nav,.tools{display:flex;align-items:center;gap:10px}header{background:white;padding:14px 3%;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #e4e7ee}
+b{font-size:23px;letter-spacing:-1px}i{display:grid;place-items:center;background:linear-gradient(145deg,#45cfbc,#1464eb);width:36px;height:36px;border-radius:12px;color:white;font:25px Georgia}
+nav{background:#eef1f5;padding:4px;border-radius:13px;gap:1px}nav button{background:none;padding:8px 16px;color:#566275}nav .active{background:white;color:#1466df;box-shadow:0 1px 4px #17294020}
+.primary{background:#1267e7;color:white}label{font-size:13px;cursor:pointer}input[type=checkbox]{accent-color:#1267e7;vertical-align:middle}
+main{padding:18px 3%}.tools{flex-wrap:wrap;margin-bottom:16px}.push{margin-right:auto;min-width:0}#folder{max-width:40vw;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-weight:600}small,#status{color:#657388;font-size:13px;line-height:1.8}
+select{max-width:220px}#q{width:185px;cursor:text}#map{height:calc(100vh - 175px);min-height:370px;border-radius:20px;background:#dfe9ee}#panel{position:relative}
+#fit,#offline{position:absolute;z-index:450;right:14px;top:14px;background:white;box-shadow:0 3px 15px #21375522}#offline{top:auto;bottom:28px;padding:9px;border-radius:9px}
+.pin{width:66px;height:66px;border-radius:16px;background:#fff;padding:3px;box-shadow:0 4px 14px #17283b50;position:relative}.pin img{width:100%;height:100%;object-fit:cover;border-radius:13px}.pin span{position:absolute;right:-7px;top:-7px;color:white;background:#1267e7;border:2px solid white;border-radius:18px;padding:2px 6px;font-weight:bold}
+#empty{text-align:center;padding:13vh 15px}#empty svg{width:160px}h1{letter-spacing:-1px;font-size:32px;margin:16px 0 6px}p{line-height:1.65;color:#56667b}#empty button{margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:5px}.grid button{aspect-ratio:1;padding:0;overflow:hidden}.grid img{width:100%;height:100%;object-fit:cover;display:block}.grid button:hover img{transform:scale(1.04)}h2{font-size:19px;letter-spacing:-.5px}
+dialog{border:0;border-radius:20px;width:min(850px,94vw);max-height:90vh;padding:22px}dialog::backdrop{background:#071325a8}#viewer{background:#0d1117;color:white;width:96vw;max-width:96vw;text-align:center;padding:12px}#big{max-width:100%;height:68vh;object-fit:contain}#viewer .row{justify-content:space-between}#viewer button{background:#29313b}#info{line-height:1.7;color:#ccd4df;overflow-wrap:anywhere}a{color:#80bdff}
+[hidden]{display:none!important}@media(max-width:850px){header{justify-content:center}.tools,#filters{justify-content:center;flex-wrap:wrap}.push{width:100%}#folder{max-width:90vw}.grid{grid-template-columns:repeat(auto-fill,minmax(105px,1fr))}#map{height:63vh}}
+</style>
+<header><div class="row"><i>◎</i><b>Places</b></div><nav><button class="active">Map</button><button>Library</button><button>No GPS</button></nav>
+<div class="row"><label><input id="deep" type="checkbox" checked> Include subfolders</label><button id="choose" class="primary">＋ Choose folder</button></div></header>
+<main><div class="tools"><div class="push"><div id="folder"></div><div id="status" role="status"></div></div>
+<div class="row" id="filters" hidden><input type="search" id="q" placeholder="Search files or folders"><select id="album" aria-label="Folder"></select><select id="year" aria-label="Year"></select><button id="refresh">↻ Rescan</button></div></div>
+<div id="empty"><svg viewBox="0 0 170 130" fill="none"><path d="M7 37L59 14 111 35 161 15V99L111 120 59 99 7 120Z" fill="#d5e7ff"/><path d="M59 14L111 35V120L59 99Z" fill="#b6d5ff"/><path d="M9 92L52 58 106 90 159 49" stroke="white" stroke-width="7"/><path d="M101 81Q44 18 101 6Q158 18 101 81" fill="#1467e7"/><circle cx="101" cy="33" r="11" fill="white"/></svg>
+<h1 id="title">Your photos, on the map</h1><p id="hint">Choose a folder to explore your pictures by place and date.<br>Original files stay on this computer and are never changed.</p><button class="primary" id="start">Choose photo folder</button></div>
+<div id="panel" hidden><div id="map"></div><button id="fit">Show all</button><div id="offline" hidden>Map tiles unavailable · Check your connection</div></div>
+<section id="gallery"></section></main>
+<dialog id="group"><div class="row"><h2 class="push" id="groupTitle"></h2><button onclick="group.close()">Close</button></div><div id="stack"></div></dialog>
+<dialog id="viewer"><div class="row"><button id="prev">‹ Previous</button><strong id="counter"></strong><button onclick="viewer.close()">Close ×</button></div><img id="big" alt="Preview unavailable"><div class="row"><button id="locate">Map</button><div id="info"></div><button id="next">Next ›</button></div></dialog>
+<script src="leaflet.js"></script><script>
+const $=id=>document.getElementById(id),buttons=[...document.querySelectorAll('nav button')]
+let photos=[],visible=[],mode=0,version=0,map,layer,sequence=[],pos=0
+function el(tag,text){let e=document.createElement(tag);e.textContent=text;return e}
+function options(id,first,values){let s=$(id);s.replaceChildren(new Option(first,''));for(let v of values)s.add(new Option(v==='.'?'Top folder':v,v))}
+async function poll(){
+ try{
+ let s=await (await fetch('status')).json()
+ for(let k of ['choose','start','refresh','deep'])$(k).disabled=s.busy
+ if(s.busy){$('status').textContent=s.message?s.message+' '+s.count:'Select a folder in the Windows dialog…';setTimeout(poll,500);return}
+ if(s.version!==version){
+ photos=await (await fetch('photos')).json();photos.sort((a,b)=>b.date.localeCompare(a.date)||a.name.localeCompare(b.name))
+ $('folder').textContent=s.folder;$('folder').title=s.folder;$('filters').hidden=false
+ $('q').value='';options('year','All years',[...new Set(photos.map(p=>p.date.slice(0,4)||'Undated'))])
+ options('album','All folders',[...new Set(photos.map(p=>p.album))].sort())
+ version=s.version;render()
+ }else if(version)render()
+ if(s.message)$('status').textContent=s.message
+ if(s.errors)$('status').textContent+=' · '+s.errors+' unreadable files or folders'
+ }catch(e){$('status').textContent='Could not load photos. Check the Places window and reload.';console.error(e)}
+}
+async function run(action){await fetch(action,{method:'POST',headers:{Deep:$('deep').checked?'1':'0'}});poll()}
+$('start').onclick=$('choose').onclick=()=>run('choose')
+$('refresh').onclick=()=>run('refresh')
+$('deep').onchange=()=>{if(version)run('refresh')}
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;render()})
+for(let id of ['year','album','q'])$(id).oninput=()=>render()
+function render(){
+ buttons.forEach((b,i)=>b.classList.toggle('active',i===mode))
+ if(!version)return
+ let query=$('q').value.toLowerCase(),y=$('year').value,f=$('album').value
+ let list=photos.filter(p=>(!y||y===(p.date.slice(0,4)||'Undated'))&&(!f||f===p.album)&&(p.album+' '+p.name).toLowerCase().includes(query))
+ let n=list.filter(p=>p.gps).length
+ $('status').textContent=list.length+(list.length===1?' photo · ':' photos · ')+n+' on map · '+(list.length-n)+' without GPS'
+ visible=list.filter(p=>mode===1||(mode===0?!!p.gps:!p.gps))
+ $('gallery').replaceChildren();$('panel').hidden=mode!==0||!visible.length;$('empty').hidden=!!visible.length
+ if(!visible.length){
+ $('title').textContent=!list.length?'No matching photos':mode===0?'No locations found':'All photos have locations'
+ $('hint').textContent=!list.length?'Try another folder or clear your filters.':'Open Library to see all matching photos.'
+ $('start').hidden=true;return}
+ if(mode){grid($('gallery'),visible);return}
+ if(!map){
+ map=L.map('map',{minZoom:2,maxZoom:19}).setView([30,0],3)
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).on('tileerror',()=>$('offline').hidden=false).on('tileload',()=>$('offline').hidden=true).addTo(map)
+ layer=L.layerGroup().addTo(map);map.on('moveend',pins)
+ }
+ map.invalidateSize();fit()
+}
+function fit(){map.fitBounds(visible.map(p=>p.gps),{padding:[60,60],maxZoom:15,animate:false});pins()}
+$('fit').onclick=fit
+function pins(){
+ if(mode||!visible.length)return
+ layer.clearLayers();let cells=new Map(),size=map.getSize()
+ for(let p of visible){
+ let pt=map.latLngToContainerPoint(p.gps)
+ if(pt.x< -40||pt.y< -40||pt.x>size.x+40||pt.y>size.y+40)continue
+ let x=Math.floor(pt.x/87),y=Math.floor(pt.y/87),hit
+ for(let a=x-1;a<=x+1&&!hit;a++)for(let b=y-1;b<=y+1;b++){
+ let c=cells.get(a+','+b);if(c&&Math.abs(c.pt.x-pt.x)<87&&Math.abs(c.pt.y-pt.y)<87){hit=c;break}}
+ if(hit)hit.list.push(p);else cells.set(x+','+y,{pt,list:[p]})
+ }
+ for(let {list} of cells.values()){
+ let p=list[0],icon=L.divIcon({className:'',iconSize:[66,66],html:'<div class="pin"><img src="thumb/'+p.id+'"><span>'+list.length+'</span></div>'})
+ L.marker(p.gps,{icon,title:list.length+' photos'}).addTo(layer).on('click',()=>{
+ if(list.length===1)return show(visible,visible.indexOf(p))
+ $('groupTitle').textContent=list.length+' photos here';grid($('stack'),list);$('group').showModal()})
+ }
+}
+$('group').onclose=()=>$('stack').replaceChildren()
+function grid(parent,list){
+ parent.replaceChildren();let last,box
+ list.forEach((p,i)=>{
+ let key=p.date.slice(0,10)||'Undated'
+ if(last!==key){last=key;box=el('div','');box.className='grid';parent.append(el('h2',p.date?new Date(p.date).toLocaleDateString(undefined,{dateStyle:'long'}):key),box)}
+ let b=el('button',''),img=new Image();img.loading='lazy';img.alt=p.name;img.src='thumb/'+p.id;b.title=p.name;b.append(img);b.onclick=()=>show(list,i);box.append(b)})
+}
+function show(list,i){
+ sequence=list;pos=(i+list.length)%list.length;let p=list[pos]
+ $('big').src='view/'+p.id;$('counter').textContent=(pos+1)+' / '+list.length
+ $('info').textContent=p.name+' · '+(p.date.replace('T',' ')||'Unknown date')+' · '+p.size+(p.camera?' · '+p.camera:'')+' · '+(p.gps?p.gps.join(', '):'No GPS')
+ $('locate').disabled=!p.gps
+ if(!$('viewer').open)$('viewer').showModal()
+}
+$('prev').onclick=()=>show(sequence,pos-1);$('next').onclick=()=>show(sequence,pos+1)
+$('locate').onclick=()=>{let p=sequence[pos];$('viewer').close();$('group').close();mode=0;render();map.setView(p.gps,18,{animate:false});pins()}
+document.onkeydown=e=>{if($('viewer').open&&['ArrowLeft','ArrowRight'].includes(e.key))show(sequence,pos+(e.key==='ArrowLeft'?-1:1))}
+poll()
+</script></html>
